@@ -296,6 +296,57 @@ function denver17_normalise_time( $str ) {
 }
 
 
+/**
+ * Parses a cleaned Schedule-tab date ("January 1" or "January 1, 2027") into a
+ * local DateTime.
+ *
+ * The sheet's dates usually carry no year. Appending the current year breaks
+ * across New Year: in late December "January 1" became last January. Instead,
+ * try last year, this year and next year and keep whichever lands nearest to
+ * today, so upcoming January rows resolve forward and leftover December rows
+ * stay in the past. A date that already has a year is taken as written.
+ *
+ * @param string       $clean  Date with weekday prefix and whitespace stripped.
+ * @param DateTimeZone $wp_tz  Site timezone.
+ * @return DateTime|false
+ */
+function denver17_resolve_sheet_date( $clean, $wp_tz ) {
+    $parse = function ( $str ) use ( $wp_tz ) {
+        foreach ( [ '!F j, Y', '!M j, Y' ] as $fmt ) {
+            $dt = DateTime::createFromFormat( $fmt, $str, $wp_tz );
+            if ( $dt ) {
+                return $dt;
+            }
+        }
+        return date_create( $str, $wp_tz );
+    };
+
+    if ( preg_match( '/\d{4}/', $clean ) ) {
+        return $parse( $clean );
+    }
+
+    $today = new DateTime( 'today', $wp_tz );
+    $year  = (int) $today->format( 'Y' );
+    $best  = false;
+    $gap   = PHP_INT_MAX;
+
+    foreach ( [ $year - 1, $year, $year + 1 ] as $y ) {
+        $dt = $parse( $clean . ', ' . $y );
+        if ( ! $dt ) {
+            continue;
+        }
+        $dt->setTime( 0, 0 );
+        $days = abs( (int) $today->diff( $dt )->format( '%r%a' ) );
+        if ( $days < $gap ) {
+            $best = $dt;
+            $gap  = $days;
+        }
+    }
+
+    return $best;
+}
+
+
 // ── Public API ────────────────────────────────────────────────────────────────
 
 /**
@@ -378,18 +429,8 @@ function denver17_get_hours_data() {
             // that Google Sheets embeds in CSV exports.
             $date_clean = preg_replace( '/^[A-Za-z]+,\s*/u', '', $date_raw );
             $date_clean = preg_replace( '/^\s+|\s+$/u', '', $date_clean );
-            // Append current year if missing so strtotime is unambiguous.
-            // Use the local year, not date('Y') — the server runs UTC, so on
-            // Dec 31 after 5pm Denver time date('Y') is already next year.
-            if ( ! preg_match( '/\d{4}/', $date_clean ) ) {
-                $date_clean .= ', ' . $now_local->format( 'Y' );
-            }
-            // Parse as a date-only value anchored to WP's local timezone so
-            // midnight-UTC offsets don't shift the date.
-            $dt = DateTime::createFromFormat( 'F j, Y', $date_clean, $wp_tz );
-            if ( ! $dt ) {
-                $dt = date_create( $date_clean, $wp_tz );
-            }
+            // Resolve the year nearest today (rows usually have none).
+            $dt = denver17_resolve_sheet_date( $date_clean, $wp_tz );
             if ( $dt && $dt->format( 'Y-m-d' ) === $today_ymd ) {
                 $has_override  = true;
                 $today_open    = denver17_normalise_time( $row[1] ?? '' );
@@ -480,16 +521,10 @@ function denver17_hours_tables() {
             }
             // Same date-cleaning as denver17_get_hours_data(): strip a weekday
             // prefix, strip the trailing non-breaking space Google Sheets emits,
-            // append the current year if missing.
+            // resolve the year nearest today.
             $clean = preg_replace( '/^[A-Za-z]+,\s*/u', '', $date_raw );
             $clean = preg_replace( '/^\s+|\s+$/u', '', $clean );
-            if ( ! preg_match( '/\d{4}/', $clean ) ) {
-                $clean .= ', ' . ( new DateTime( 'now', $wp_tz ) )->format( 'Y' );
-            }
-            $dt = DateTime::createFromFormat( 'F j, Y', $clean, $wp_tz );
-            if ( ! $dt ) {
-                $dt = date_create( $clean, $wp_tz );
-            }
+            $dt    = denver17_resolve_sheet_date( $clean, $wp_tz );
             if ( $dt ) {
                 $schedule[ $dt->format( 'Y-m-d' ) ] = [
                     'open'    => denver17_normalise_time( $row[1] ?? '' ),
