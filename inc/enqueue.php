@@ -40,7 +40,21 @@ function denver17_enqueue_assets() {
     // Pass hours data from Google Sheets (via hours-feed.php) to main.js.
     // JS reads window.denver17Hours to drive the hours card UI.
     // open_time / close_time are 24h strings ("17:30") or empty ("" = closed).
-    wp_localize_script( 'denver17-main', 'denver17Hours', denver17_get_hours_data() );
+    // This copy lands in page-cached HTML, so it carries the lodge date it was
+    // rendered for plus the REST URL; main.js only trusts it for that date and
+    // refreshes from /denver17/v1/hours, which bypasses the page cache.
+    wp_localize_script(
+        'denver17-main',
+        'denver17Hours',
+        array_merge(
+            denver17_get_hours_data(),
+            [
+                'date' => ( new DateTime( 'now', wp_timezone() ) )->format( 'Y-m-d' ),
+                'tz'   => wp_timezone()->getName(),
+                'rest' => esc_url_raw( rest_url( 'denver17/v1/hours' ) ),
+            ]
+        )
+    );
 }
 add_action( 'wp_enqueue_scripts', 'denver17_enqueue_assets' );
 

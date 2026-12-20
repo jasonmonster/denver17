@@ -3,8 +3,11 @@
  * Block Render: denver17/hours-display
  *
  * Pulls live hours from denver17_get_hours_data() (inc/hours-feed.php)
- * and computes open/closed status server-side. No JS required on inner pages
- * since page caching is disabled for authenticated/dynamic pages.
+ * and computes open/closed status server-side as a first paint. Public pages
+ * are page-cached, so main.js (initHours) re-renders the status, date, range
+ * and notice from /wp-json/denver17/v1/hours in the lodge's timezone. The
+ * range and notice elements are always output (hidden when empty) so the JS
+ * has somewhere to write.
  *
  * Markup is split into two columns (__primary / __secondary) so the card can
  * fill an 800px prose column or a full-bleed row without turning into a tall
@@ -19,6 +22,7 @@
  *   .hours-display--open       currently open
  *   .hours-display--opens-at   open today but not yet
  *   .hours-display--closed     closed today
+ *   .hours-display--unknown    feed down, nothing cached
  */
 function denver17_render_block_hours_display( $attributes ) {
     $data = denver17_get_hours_data();
@@ -28,6 +32,7 @@ function denver17_render_block_hours_display( $attributes ) {
     $special    = $data['special']    ?? '';
     $display_1  = $data['display_1']  ?? '';
     $display_2  = $data['display_2']  ?? '';
+    $degraded   = ! empty( $data['degraded'] );
 
     // ── Compute status in WP's local timezone (server runs UTC) ──────────────
     $wp_tz     = wp_timezone();
@@ -44,18 +49,15 @@ function denver17_render_block_hours_display( $attributes ) {
     $is_open_now   = $is_open_today && $now_decimal >= $open_decimal;
 
     // Format open time for display (e.g. "17:30" → "5:30 PM")
-    $open_fmt  = '';
-    $close_fmt = 'Close';
-    if ( $open_time ) {
-        $open_ts  = strtotime( $open_time );
-        $open_fmt = $open_ts ? date( 'g:i A', $open_ts ) : $open_time;
-    }
-    if ( $close_time ) {
-        $close_ts  = strtotime( $close_time );
-        $close_fmt = $close_ts ? date( 'g:i A', $close_ts ) : $close_time;
-    }
+    $open_fmt  = $open_time ? denver17_normalise_display_time( $open_time ) : '';
+    $close_fmt = $close_time ? denver17_normalise_display_time( $close_time ) : 'Close';
 
-    if ( ! $is_open_today ) {
+    if ( $degraded ) {
+        // Unknown is not closed: don't tell someone the lodge is shut.
+        $status      = 'unknown';
+        $status_text = 'Hours unavailable';
+        $range       = '';
+    } elseif ( ! $is_open_today ) {
         $status      = 'closed';
         $status_text = 'Closed today';
         $range       = '';
@@ -111,12 +113,10 @@ function denver17_render_block_hours_display( $attributes ) {
 
                 <div class="hours-display__date"><?php echo esc_html( $date_label ); ?></div>
 
-                <?php if ( $range ) : ?>
-                    <div class="hours-display__range"><?php echo $range; ?></div>
-                <?php endif; ?>
+                <div class="hours-display__range"<?php echo $range ? '' : ' hidden'; ?>><?php echo $range; ?></div>
 
-                <?php if ( $show_special && $special ) : ?>
-                    <div class="hours-display__special"><?php echo esc_html( $special ); ?></div>
+                <?php if ( $show_special ) : ?>
+                    <div class="hours-display__special"<?php echo $special ? '' : ' hidden'; ?>><?php echo esc_html( $special ); ?></div>
                 <?php endif; ?>
 
             </div>
